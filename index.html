@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Christmas Tree — ASCII Code Art</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a0f;
+  overflow: hidden;
+  cursor: crosshair;
+}
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// ============ CONFIG ============
+const FONT_SIZE = 13;
+const LINE_HEIGHT = 15;
+const CHAR_WIDTH = 7.8;
+const MOUSE_RADIUS = 80;       // typing effect radius
+const COLOR_RADIUS = 60;       // colorize radius on tree
+const TYPING_SPEED = 0.08;     // chance per frame to swap char
+const FADE_SPEED = 0.02;
+
+// Christmas light colors
+const LIGHT_COLORS = [
+  '#ff4444', '#ff6b6b',  // red
+  '#ffd700', '#ffaa00',  // gold
+  '#4488ff', '#66aaff',  // blue
+  '#ff44aa', '#ff66cc',  // pink
+  '#44ff88', '#66ffaa',  // green bright
+  '#ff8844', '#ffaa66',  // orange
+];
+
+// Code snippets to fill the background
+const CODE_LINES = [
+  'const tree = new ChristmasTree();',
+  'function sparkle(light) {',
+  '  return light.color * Math.random();',
+  '}',
+  'import { joy, wonder } from "holidays";',
+  'const gifts = await wrap(presents);',
+  'tree.decorate(lights, ornaments);',
+  'if (snow.falling) { celebrate(); }',
+  'export default function Merry() {',
+  '  return <Star brightness={100} />;',
+  '}',
+  'const magic = stars.reduce((a,b) =>',
+  '  a + b.twinkle, 0);',
+  '.christmas-tree {',
+  '  color: #2d5a1e;',
+  '  animation: glow 2s infinite;',
+  '}',
+  '@keyframes sparkle {',
+  '  0% { opacity: 0.3; }',
+  '  50% { opacity: 1; }',
+  '  100% { opacity: 0.3; }',
+  '}',
+  'let snowflakes = Array(1000).fill(null)',
+  '  .map(() => new Snowflake());',
+  'class Ornament extends Decoration {',
+  '  constructor(color, shine) {',
+  '    super(); this.glow = true;',
+  '  }',
+  '}',
+  'const wish = "Merry Christmas!";',
+  'tree.lights.forEach(l => l.on());',
+  'await sleep(untilMorning);',
+  'const presents = children.map(c =>',
+  '  findPerfectGift(c.wishlist)',
+  ');',
+  'function jingleBells() {',
+  '  bells.ring({ times: 3 });',
+  '  return happiness++;',
+  '}',
+  '<div className="winter-wonder">',
+  '  <Snowfall density={heavy} />',
+  '  <Tree ornaments={shiny} />',
+  '</div>',
+  'border-radius: 50%;',
+  'background: radial-gradient(',
+  '  #ffd700, transparent);',
+  'box-shadow: 0 0 20px #ffd700;',
+  'const carolers = choir.sing("joy");',
+  'Rudolf.nose.brightness = MAX;',
+  'sleigh.fly({ speed: "magical" });',
+  'chimney.listen("santa", deliver);',
+  'cookies.set("for-santa", milk);',
+  'const countdown = daysUntil(dec25);',
+  'fireplace.crackle(warmth: true);',
+  'stockings.hang(mantle, care);',
+];
+
+// ============ STATE ============
+let cols, rows, cells;
+let mouseX = -1000, mouseY = -1000;
+let time = 0;
+let dpr = 1;
+
+// ============ SETUP ============
+function setup() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = window.innerWidth * dpr;
+  canvas.height = window.innerHeight * dpr;
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+  ctx.scale(dpr, dpr);
+
+  cols = Math.ceil(window.innerWidth / CHAR_WIDTH) + 2;
+  rows = Math.ceil(window.innerHeight / LINE_HEIGHT) + 2;
+
+  cells = [];
+  let codeIdx = 0;
+  let codeCol = 0;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      // Pick character from code lines
+      const line = CODE_LINES[codeIdx % CODE_LINES.length];
+      let ch = codeCol < line.length ? line[codeCol] : ' ';
+      codeCol++;
+      if (codeCol >= line.length + 2) {
+        codeCol = 0;
+        codeIdx++;
+      }
+
+      const x = c * CHAR_WIDTH;
+      const y = r * LINE_HEIGHT;
+
+      // Determine zone
+      const zone = getZone(x, y, window.innerWidth, window.innerHeight);
+
+      cells.push({
+        x, y, r, c,
+        char: ch,
+        baseChar: ch,
+        zone,              // 'tree', 'trunk', 'star', 'bg'
+        // Colors
+        currentColor: zone === 'bg' ? 'rgba(255,255,255,0.08)' :
+                      zone === 'star' ? 'rgba(255,215,0,0.5)' :
+                      zone === 'trunk' ? 'rgba(139,90,43,0.35)' :
+                      'rgba(45,140,50,0.4)',
+        targetColor: null,
+        colorLerp: 0,
+        // Typing effect
+        isTyping: false,
+        typingTimer: 0,
+        // Blink (for star)
+        blinkPhase: Math.random() * Math.PI * 2,
+        // Light decoration state
+        isLit: false,
+        litColor: null,
+        litFade: 0,
+      });
+    }
+  }
+}
+
+function getZone(x, y, w, h) {
+  // Center of canvas
+  const cx = w / 2;
+  // Tree geometry
+  const treeTop = h * 0.08;
+  const treeBottom = h * 0.78;
+  const treeHeight = treeBottom - treeTop;
+  const maxHalfWidth = w * 0.28;
+
+  // Star zone (top)
+  const starCx = cx;
+  const starCy = treeTop;
+  const starR = 25;
+  const dxStar = x - starCx;
+  const dyStar = y - starCy;
+  if (dxStar * dxStar + dyStar * dyStar < starR * starR) return 'star';
+
+  // Trunk
+  const trunkTop = treeBottom;
+  const trunkBottom = h * 0.88;
+  const trunkHalfW = w * 0.035;
+  if (y >= trunkTop && y <= trunkBottom && Math.abs(x - cx) < trunkHalfW) return 'trunk';
+
+  // Tree (triangle with 3 layered sections for more natural look)
+  if (y >= treeTop && y <= treeBottom) {
+    const progress = (y - treeTop) / treeHeight;
+    // Three overlapping triangles for a layered tree look
+    let halfW;
+    if (progress < 0.38) {
+      // Top section
+      halfW = maxHalfWidth * 0.55 * (progress / 0.38);
+    } else if (progress < 0.68) {
+      // Middle section - starts narrower, widens
+      const p2 = (progress - 0.28) / 0.4;
+      halfW = maxHalfWidth * 0.75 * p2;
+    } else {
+      // Bottom section
+      const p3 = (progress - 0.55) / 0.45;
+      halfW = maxHalfWidth * p3;
+    }
+    // Add slight waviness for organic feel
+    halfW += Math.sin(y * 0.05) * 5;
+
+    if (Math.abs(x - cx) < halfW) return 'tree';
+  }
+
+  return 'bg';
+}
+
+// ============ RANDOM CODE CHAR ============
+const CODE_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789{}[]()<>=+-*/&|!;:.,_"\'@#$%^~`?\\';
+function randomCodeChar() {
+  return CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+}
+
+// ============ UPDATE ============
+function update() {
+  time += 0.016;
+
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const dx = cell.x - mouseX;
+    const dy = cell.y - mouseY;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    // === Effect 1: Typing effect near mouse ===
+    if (dist < MOUSE_RADIUS) {
+      const intensity = 1 - dist / MOUSE_RADIUS;
+      if (Math.random() < TYPING_SPEED + intensity * 0.25) {
+        cell.char = randomCodeChar();
+        cell.isTyping = true;
+        cell.typingTimer = 30; // frames to stay in typing mode
+      }
+    } else if (cell.typingTimer > 0) {
+      cell.typingTimer--;
+      if (Math.random() < 0.05) {
+        cell.char = randomCodeChar();
+      }
+    } else if (cell.isTyping) {
+      cell.isTyping = false;
+      // Gradually return to base char
+      if (Math.random() < 0.02) cell.char = cell.baseChar;
+    }
+
+    // === Effect 2: Colorize tree on hover ===
+    if (cell.zone === 'tree' || cell.zone === 'star') {
+      if (dist < COLOR_RADIUS) {
+        if (!cell.isLit) {
+          cell.isLit = true;
+          cell.litColor = LIGHT_COLORS[Math.floor(Math.random() * LIGHT_COLORS.length)];
+          cell.litFade = 0;
+        }
+        cell.litFade = Math.min(1, cell.litFade + 0.12);
+      } else if (cell.isLit) {
+        cell.litFade -= 0.008;
+        if (cell.litFade <= 0) {
+          cell.isLit = false;
+          cell.litFade = 0;
+        }
+      }
+    }
+
+    // === Effect 3: Star blink ===
+    if (cell.zone === 'star') {
+      cell.blinkPhase += 0.03 + Math.random() * 0.02;
+    }
+  }
+}
+
+// ============ RENDER ============
+function render() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  ctx.fillStyle = '#0a0a0f';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.font = `${FONT_SIZE}px "Courier New", "SF Mono", "Fira Code", monospace`;
+  ctx.textBaseline = 'top';
+
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (cell.char === ' ') continue;
+
+    let color;
+    let alpha;
+
+    const dx = cell.x - mouseX;
+    const dy = cell.y - mouseY;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (cell.zone === 'star') {
+      // Star: golden blink + lit color overlay
+      const blink = 0.4 + 0.6 * Math.abs(Math.sin(cell.blinkPhase));
+      if (cell.isLit && cell.litFade > 0) {
+        color = cell.litColor;
+        alpha = blink * cell.litFade;
+      } else {
+        const r = 255, g = 215, b = 0;
+        color = `rgba(${r},${g},${b},${blink * 0.8})`;
+        alpha = -1; // flag: already has alpha in color string
+      }
+    } else if (cell.zone === 'tree') {
+      if (cell.isLit && cell.litFade > 0) {
+        // Lit with christmas color
+        color = cell.litColor;
+        alpha = 0.3 + cell.litFade * 0.7;
+      } else {
+        // Tree green - brighter near mouse
+        const proximity = dist < MOUSE_RADIUS * 1.5 ? (1 - dist / (MOUSE_RADIUS * 1.5)) * 0.3 : 0;
+        const g = Math.floor(140 + proximity * 80);
+        alpha = 0.3 + proximity * 0.3;
+        color = `rgb(45,${g},50)`;
+      }
+    } else if (cell.zone === 'trunk') {
+      alpha = 0.25;
+      color = 'rgb(139,90,43)';
+      if (dist < MOUSE_RADIUS) {
+        alpha = 0.25 + (1 - dist / MOUSE_RADIUS) * 0.25;
+      }
+    } else {
+      // Background
+      alpha = 0.06;
+      if (cell.isTyping || cell.typingTimer > 0) {
+        // Typing effect: brighter
+        const typingIntensity = cell.typingTimer > 0 ? cell.typingTimer / 30 : 0.5;
+        alpha = 0.06 + typingIntensity * 0.2;
+        // Slight green tint for typing
+        const g = Math.floor(180 + typingIntensity * 75);
+        color = `rgb(${Math.floor(100 + typingIntensity * 50)},${g},${Math.floor(120 + typingIntensity * 50)})`;
+      } else {
+        color = 'rgb(180,180,200)';
+        // Subtle mouse proximity glow
+        if (dist < MOUSE_RADIUS * 1.2) {
+          alpha = 0.06 + (1 - dist / (MOUSE_RADIUS * 1.2)) * 0.08;
+        }
+      }
+    }
+
+    if (alpha === -1) {
+      ctx.fillStyle = color;
+    } else {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+    }
+    ctx.fillText(cell.char, cell.x, cell.y);
+    ctx.globalAlpha = 1;
+  }
+
+  // Subtle glow around mouse
+  if (mouseX > 0 && mouseY > 0) {
+    const grd = ctx.createRadialGradient(mouseX, mouseY, 0, mouseX, mouseY, MOUSE_RADIUS);
+    grd.addColorStop(0, 'rgba(255,255,255,0.02)');
+    grd.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(mouseX - MOUSE_RADIUS, mouseY - MOUSE_RADIUS, MOUSE_RADIUS * 2, MOUSE_RADIUS * 2);
+  }
+}
+
+// ============ LOOP ============
+function loop() {
+  update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ============ EVENTS ============
+window.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+});
+
+window.addEventListener('mouseleave', () => {
+  mouseX = -1000;
+  mouseY = -1000;
+});
+
+window.addEventListener('resize', () => {
+  setup();
+});
+
+// ============ INIT ============
+setup();
+loop();
+</script>
+</body>
+</html>
